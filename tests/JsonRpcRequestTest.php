@@ -2,8 +2,15 @@
 
 declare(strict_types=1);
 
+use Druidvav\ApiServiceBundle\ApiServiceContainer;
+use Druidvav\ApiServiceBundle\DependencyInjection\DvApiServiceExtension;
+use Druidvav\ApiServiceBundle\Event\ApiRequestEvent;
+use Druidvav\ApiServiceBundle\Exception\JsonRpcException;
 use Druidvav\ApiServiceBundle\JsonRpcRequest;
 use Druidvav\ApiServiceBundle\JsonRpcResponse;
+use Psr\Log\NullLogger;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\HttpFoundation\Request;
 
 $autoload = $argv[1] ?? dirname(__DIR__).'/vendor/autoload.php';
@@ -33,9 +40,9 @@ function check(bool $condition, string $message): void
     }
 }
 
-function httpRequest(string $body): Request
+function httpRequest(string $body, string $method = 'POST', array $server = []): Request
 {
-    return Request::create('/api', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], $body);
+    return Request::create('/api', $method, [], [], [], $server + ['CONTENT_TYPE' => 'application/json'], $body);
 }
 
 function expectError(JsonRpcRequest $request, string $body, int $code): void
@@ -103,5 +110,73 @@ check(null === $request->getId() && null === $request->getMethod(), 'Failed pars
 check([] === $request->getParams(), 'Failed parse must clear params');
 check(null === $request->isAssociative(), 'Failed parse must clear parameter kind');
 check(null === $request->getObject(stdClass::class), 'Failed parse must clear attached objects');
+
+$unversionedBody = '{"id":7,"method":"item.get","params":{"code":"A1"}}';
+expectError($request, $unversionedBody, -32600);
+
+$request->setJsonRpcVersionRequired(false);
+$request->parseRequest(httpRequest($unversionedBody));
+check(7 === $request->getId(), 'Compatibility mode must retain the ID');
+check('item.get' === $request->getMethod(), 'Compatibility mode must retain the method');
+check(true === $request->isAssociative(), 'Compatibility mode must keep named params');
+check(['code' => 'A1'] === $request->getParams(), 'Compatibility mode must retain parameter values');
+$request->parseRequest(httpRequest('{"id":"0","method":"item.get","params":["A1"]}'));
+check(false === $request->isAssociative(), 'Compatibility mode must keep positional params');
+$request->parseRequest(httpRequest('{"jsonrpc":"2.0","id":7,"method":"item.get","params":{}}'));
+
+foreach (['null', 'true', '2.0', '"1.0"', '"3.0"', '[]', '{}'] as $version) {
+    expectError($request, '{"jsonrpc":'.$version.',"id":7,"method":"item.get","params":{}}', -32600);
+}
+expectError($request, '{"method":"item.get","params":{}}', -32600);
+expectError($request, '{"id":7,"params":{}}', -32600);
+expectError($request, '{"id":7,"method":"item.get"}', -32600);
+expectError($request, '{"id":7,"method":"item.get","params":null}', -32602);
+
+class CustomJsonRpcRequest extends JsonRpcRequest
+{
+    public array $options;
+
+    public function __construct(array $options = ['custom' => true])
+    {
+        $this->options = $options;
+    }
+}
+
+$logger = new NullLogger();
+$dispatcher = new EventDispatcher();
+$dispatcher->addListener(ApiRequestEvent::NAME, static function (ApiRequestEvent $event): void {
+    if ('Bearer test' !== $event->getHttpRequest()->headers->get('Authorization')) {
+        throw new JsonRpcException('Unauthorized', -32001);
+    }
+});
+
+foreach ([[], ['strict_mode' => true], ['strict_mode' => false], ['strict_mode' => false, 'request_class' => CustomJsonRpcRequest::class]] as $config) {
+    $container = new ContainerBuilder();
+    $container->set('logger', $logger);
+    $container->set('event_dispatcher', $dispatcher);
+    (new DvApiServiceExtension())->load([$config], $container);
+    $apiService = $container->get(ApiServiceContainer::class);
+    $container->set('items', new class {
+        public function get(JsonRpcRequest $request): array
+        {
+            return [$request->getParam('code'), $request instanceof CustomJsonRpcRequest ? $request->options : []];
+        }
+    });
+    $apiService->registerMethod('item.get', 'items', 'get', [['className' => JsonRpcRequest::class]]);
+
+    $authorized = httpRequest($unversionedBody, 'POST', ['HTTP_AUTHORIZATION' => 'Bearer test']);
+    $result = json_decode($apiService->handleRequest($authorized, $logger)->getContent(), true);
+    if ($config['strict_mode'] ?? true) {
+        check(-32600 === $result['error']['code'], 'Symfony strict mode must reject an omitted version');
+        continue;
+    }
+
+    $expectedOptions = isset($config['request_class']) ? ['custom' => true] : [];
+    check(['jsonrpc' => '2.0', 'id' => 7, 'result' => ['A1', $expectedOptions]] === $result, 'Symfony compatibility mode must dispatch a request with an omitted version');
+    $unauthorized = json_decode($apiService->handleRequest(httpRequest($unversionedBody), $logger)->getContent(), true);
+    check(-32001 === $unauthorized['error']['code'], 'Compatibility mode must dispatch request authentication');
+    $wrongMethod = json_decode($apiService->handleRequest(httpRequest($unversionedBody, 'GET'), $logger)->getContent(), true);
+    check(-32700 === $wrongMethod['error']['code'], 'Compatibility mode must require POST');
+}
 
 echo "JsonRpcRequest regression checks passed.\n";

@@ -14,8 +14,14 @@ class JsonRpcRequest
     private $method;
     private $params;
     private ?bool $isAssociative = null;
+    private bool $jsonRpcVersionRequired = true;
 
     private array $objects = [];
+
+    public function setJsonRpcVersionRequired(bool $required): void
+    {
+        $this->jsonRpcVersionRequired = $required;
+    }
 
     /**
      * @throws JsonRpcInvalidRequestException
@@ -51,7 +57,8 @@ class JsonRpcRequest
         if (!($body instanceof \stdClass)) {
             throw new JsonRpcInvalidRequestException('Invalid request body, should be a JSON object');
         }
-        if (!property_exists($body, 'jsonrpc') || '2.0' !== $body->jsonrpc) {
+        $hasVersion = property_exists($body, 'jsonrpc');
+        if ((!$hasVersion && $this->jsonRpcVersionRequired) || ($hasVersion && '2.0' !== $body->jsonrpc)) {
             throw new JsonRpcInvalidRequestException('Invalid request body, jsonrpc should be "2.0"');
         }
         if (!property_exists($body, 'id') || (!is_int($body->id) && !is_string($body->id))) {

@@ -21,6 +21,7 @@ class ApiServiceContainer
     protected $requestClass;
     protected $responseClass;
     private ContainerInterface $container;
+    private bool $strictMode = true;
 
     public function __construct(ContainerInterface $container, LoggerInterface $logger, EventDispatcherInterface $dispatcher)
     {
@@ -40,10 +41,18 @@ class ApiServiceContainer
         $this->responseClass = $responseClass;
     }
 
+    public function setStrictMode(bool $strictMode): void
+    {
+        $this->strictMode = $strictMode;
+    }
+
     public function handleRequest(Request $httpRequest, LoggerInterface $logger): JsonResponse
     {
         /** @var JsonRpcRequest $request */
         $request = new $this->requestClass();
+        if ($request instanceof JsonRpcRequest) {
+            $request->setJsonRpcVersionRequired($this->strictMode);
+        }
         /** @var JsonRpcResponse $response */
         $response = new $this->responseClass($request);
         try {

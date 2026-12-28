@@ -38,8 +38,13 @@ public function registerBundles()
 
 dv_api_service:
     logger: "@monolog.logger.api"
-
+    strict_mode: true
 ```
+
+`strict_mode` defaults to `true` and requires the `jsonrpc` member in each request.
+Set it to `false` to accept requests that omit this member. If the member is
+present, its only accepted value is the string `"2.0"`. All other request
+validation still applies.
 
 ### Step 4:  Define your api service files
 

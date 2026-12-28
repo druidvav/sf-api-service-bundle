@@ -34,6 +34,7 @@ class DvApiServiceExtension extends Extension
         $optionDef->addArgument(new Reference(str_replace('@', '', $config['logger'])));
         $optionDef->addArgument(new Reference('event_dispatcher'));
         $optionDef->addMethodCall('setClassNames', [$config['request_class'], $config['response_class']]);
+        $optionDef->addMethodCall('setStrictMode', [$config['strict_mode']]);
         $optionDef->setPublic(true);
         foreach ($config['aliases'] as $alias) {
             $optionDef->addMethodCall('registerMethod', [$alias['alias'], $alias['class'], $alias['method']]);

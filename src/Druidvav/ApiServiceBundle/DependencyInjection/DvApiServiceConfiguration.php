@@ -19,6 +19,7 @@ class DvApiServiceConfiguration implements ConfigurationInterface
                 scalarNode('logger')->defaultValue('@logger')->end()->
                 scalarNode('request_class')->defaultValue(JsonRpcRequest::class)->end()->
                 scalarNode('response_class')->defaultValue(JsonRpcResponse::class)->end()->
+                booleanNode('strict_mode')->defaultTrue()->end()->
                 arrayNode('aliases')->
                     arrayPrototype()->
                         children()->
